@@ -1,11 +1,15 @@
 import re
 import json
+import os
+from pathlib import Path
 from vllm import LLM, SamplingParams
 
 
 if __name__ == "__main__":
-    model_name = 'guide-r2'
-    model_path = f"************************************/reasoner-{model_name}"
+    model_name = os.environ.get("REASONING_CV_MODEL_NAME", "guide-r2")
+    model_path = os.environ.get("REASONING_CV_MODEL_PATH", f"************************************/reasoner-{model_name}")
+    results_dir = Path(os.environ.get("REASONING_CV_RESULTS_DIR", "."))
+    results_dir.mkdir(parents=True, exist_ok=True)
     vllm_model = LLM(model=model_path, gpu_memory_utilization=0.90, max_model_len=4000, max_num_seqs=64)
     sampling_params = SamplingParams(temperature=0., top_p=1., max_tokens=4000)
     for file_name in ['FEVEROUS','HOVER','Open_FEVEROUS','Open_HOVER','LLM-AggreFact_test']:
@@ -44,7 +48,7 @@ Claim: {data[now]['claim']}
             prompt = output.prompt
             generated_text = output.outputs[0].text
             match = re.findall(r'\{([^{}]*)\}', generated_text)
-            with open(f'{file_name}-llama3-8b-nei-{model_name}.txt', 'a') as file:
+            with open(results_dir / f'{file_name}-llama3-8b-nei-{model_name}.txt', 'a') as file:
                 # Append new content to the file
                 file.write(f'{match}\n')
     for file_name in ['Healthver_test','Open_Healthver_test', 'Scifact_dev','Scifact_train', 'VitaminC_dev','VitaminC_test']:
@@ -83,7 +87,7 @@ Claim: {data[now]['claim']}
             prompt = output.prompt
             generated_text = output.outputs[0].text
             match = re.findall(r'\{([^{}]*)\}', generated_text)
-            with open(f'{file_name}-llama3-8b-nei-{model_name}.txt', 'a') as file:
+            with open(results_dir / f'{file_name}-llama3-8b-nei-{model_name}.txt', 'a') as file:
                 # Append new content to the file
                 file.write(f'{match}\n')
 
@@ -123,6 +127,6 @@ Claim: {data[now]['claim']}
             prompt = output.prompt
             generated_text = output.outputs[0].text
             match = re.findall(r'\{([^{}]*)\}', generated_text)
-            with open(f'{file_name}-llama3-8b-wo-nei-{model_name}.txt', 'a') as file:
+            with open(results_dir / f'{file_name}-llama3-8b-wo-nei-{model_name}.txt', 'a') as file:
                 # Append new content to the file
                 file.write(f'{match}\n')

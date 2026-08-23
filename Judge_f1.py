@@ -1,10 +1,11 @@
 import pandas as pd
 import json
+import os
 
 from numpy.ma.extras import average
 from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
 
-model_name = 'llama3-8b-nei-sft' # LLM_SFT
+model_name = os.environ.get('REASONING_CV_MODEL_NAME', 'llama3-8b-nei-sft') # LLM_SFT
 # model_name = 'llama3-8b-nei-guide-r1-final' # LLM_SI1
 # model_name = 'llama3-8b-nei-guide-r2-final' # LLM_SI2
 
