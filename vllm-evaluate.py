@@ -5,12 +5,68 @@ from pathlib import Path
 from vllm import LLM, SamplingParams
 
 
+MAX_MODEL_LEN = 4000
+COMPLETION_RESERVE = 600
+
+
+def _token_count(tokenizer, text):
+    try:
+        return len(tokenizer.encode(text, add_special_tokens=False))
+    except TypeError:
+        return len(tokenizer.encode(text))
+
+
+def truncate_context_if_needed(tokenizer, full_prompt, context, max_model_len, completion_reserve):
+    prompt_limit = max_model_len - completion_reserve
+    original_token_count = _token_count(tokenizer, full_prompt)
+    if original_token_count <= prompt_limit:
+        return context
+    if not context:
+        return context
+
+    truncation_ratio = prompt_limit / original_token_count
+    truncated_char_count = max(1, int(len(context) * truncation_ratio * 0.95))
+    truncated_context = context[:truncated_char_count]
+    truncated_prompt = full_prompt.replace(context, truncated_context, 1)
+
+    while _token_count(tokenizer, truncated_prompt) > prompt_limit and truncated_char_count > 1:
+        truncated_char_count = max(1, int(truncated_char_count * 0.95))
+        truncated_context = context[:truncated_char_count]
+        truncated_prompt = full_prompt.replace(context, truncated_context, 1)
+
+    return truncated_context
+
+
+def apply_prompt_length_safety(tokenizer, prompt, context, file_name, row_index, results_dir):
+    truncated_context = truncate_context_if_needed(
+        tokenizer,
+        prompt,
+        context,
+        MAX_MODEL_LEN,
+        COMPLETION_RESERVE,
+    )
+    if truncated_context == context:
+        return prompt
+
+    original_token_count = _token_count(tokenizer, prompt)
+    truncated_prompt = prompt.replace(context, truncated_context, 1)
+    truncated_token_count = _token_count(tokenizer, truncated_prompt)
+    log_path = results_dir / f"{file_name}-truncation-log.txt"
+    with open(log_path, "a", encoding="utf-8") as log_file:
+        log_file.write(
+            f"file_name={file_name}\trow_index={row_index}\t"
+            f"original_tokens={original_token_count}\ttruncated_tokens={truncated_token_count}\n"
+        )
+    return truncated_prompt
+
+
 if __name__ == "__main__":
     model_name = os.environ.get("REASONING_CV_MODEL_NAME", "guide-r2")
     model_path = os.environ.get("REASONING_CV_MODEL_PATH", f"************************************/reasoner-{model_name}")
     results_dir = Path(os.environ.get("REASONING_CV_RESULTS_DIR", "."))
     results_dir.mkdir(parents=True, exist_ok=True)
-    vllm_model = LLM(model=model_path, gpu_memory_utilization=0.90, max_model_len=4000, max_num_seqs=64)
+    vllm_model = LLM(model=model_path, gpu_memory_utilization=0.90, max_model_len=MAX_MODEL_LEN, max_num_seqs=64)
+    tokenizer = vllm_model.get_tokenizer()
     sampling_params = SamplingParams(temperature=0., top_p=1., max_tokens=4000)
     for file_name in ['FEVEROUS','HOVER','Open_FEVEROUS','Open_HOVER','LLM-AggreFact_test']:
         file_path = f'testset/{file_name}.json'
@@ -42,6 +98,9 @@ Claim: {data[now]['claim']}
 <|eot_id|><|start_header_id|>assistant<|end_header_id|>
 
 '''
+            prompt_judge1 = apply_prompt_length_safety(
+                tokenizer, prompt_judge1, context, file_name, now, results_dir
+            )
             prompt_list.append(prompt_judge1)
         outputs = vllm_model.generate(prompt_list, sampling_params)
         for i, output in enumerate(outputs):
@@ -81,6 +140,9 @@ Claim: {data[now]['claim']}
 <|eot_id|><|start_header_id|>assistant<|end_header_id|>
 
 '''
+            prompt_judge1 = apply_prompt_length_safety(
+                tokenizer, prompt_judge1, context, file_name, now, results_dir
+            )
             prompt_list.append(prompt_judge1)
         outputs = vllm_model.generate(prompt_list, sampling_params)
         for i, output in enumerate(outputs):
@@ -121,6 +183,9 @@ Claim: {data[now]['claim']}
 <|eot_id|><|start_header_id|>assistant<|end_header_id|>
 
 '''
+            prompt_judge1 = apply_prompt_length_safety(
+                tokenizer, prompt_judge1, context, file_name, now, results_dir
+            )
             prompt_list.append(prompt_judge1)
         outputs = vllm_model.generate(prompt_list, sampling_params)
         for i, output in enumerate(outputs):
