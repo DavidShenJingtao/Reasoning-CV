@@ -60,6 +60,25 @@ def apply_prompt_length_safety(tokenizer, prompt, context, file_name, row_index,
     return truncated_prompt
 
 
+def should_skip_completed_output(output_path, expected_rows):
+    if not output_path.exists():
+        return False
+
+    with open(output_path, "r", encoding="utf-8") as file:
+        existing_rows = sum(1 for _ in file)
+
+    if existing_rows == expected_rows:
+        print(f"Skipping {output_path.name}: already complete ({existing_rows}/{expected_rows} rows).")
+        return True
+
+    print(
+        f"Reprocessing {output_path.name}: existing output has {existing_rows}/{expected_rows} rows; "
+        "deleting partial or mismatched file."
+    )
+    output_path.unlink()
+    return False
+
+
 if __name__ == "__main__":
     model_name = os.environ.get("REASONING_CV_MODEL_NAME", "guide-r2")
     model_path = os.environ.get("REASONING_CV_MODEL_PATH", f"************************************/reasoner-{model_name}")
@@ -77,6 +96,9 @@ if __name__ == "__main__":
             raw_data = json.load(file)
         for item in raw_data:
             data.append(item)
+        output_path = results_dir / f'{file_name}-llama3-8b-nei-{model_name}.txt'
+        if should_skip_completed_output(output_path, len(data)):
+            continue
         prompt_list = []
         for now in range(len(data)):
             # Now `data` contains all the JSON objects from the file
@@ -107,7 +129,7 @@ Claim: {data[now]['claim']}
             prompt = output.prompt
             generated_text = output.outputs[0].text
             match = re.findall(r'\{([^{}]*)\}', generated_text)
-            with open(results_dir / f'{file_name}-llama3-8b-nei-{model_name}.txt', 'a') as file:
+            with open(output_path, 'a') as file:
                 # Append new content to the file
                 file.write(f'{match}\n')
     for file_name in ['Healthver_test','Open_Healthver_test', 'Scifact_dev','Scifact_train', 'VitaminC_dev','VitaminC_test']:
@@ -119,6 +141,9 @@ Claim: {data[now]['claim']}
             raw_data = json.load(file)
         for item in raw_data:
             data.append(item)
+        output_path = results_dir / f'{file_name}-llama3-8b-nei-{model_name}.txt'
+        if should_skip_completed_output(output_path, len(data)):
+            continue
         prompt_list = []
         for now in range(len(data)):
             # Now `data` contains all the JSON objects from the file
@@ -149,7 +174,7 @@ Claim: {data[now]['claim']}
             prompt = output.prompt
             generated_text = output.outputs[0].text
             match = re.findall(r'\{([^{}]*)\}', generated_text)
-            with open(results_dir / f'{file_name}-llama3-8b-nei-{model_name}.txt', 'a') as file:
+            with open(output_path, 'a') as file:
                 # Append new content to the file
                 file.write(f'{match}\n')
 
@@ -162,6 +187,9 @@ Claim: {data[now]['claim']}
             raw_data = json.load(file)
         for item in raw_data:
             data.append(item)
+        output_path = results_dir / f'{file_name}-llama3-8b-wo-nei-{model_name}.txt'
+        if should_skip_completed_output(output_path, len(data)):
+            continue
         prompt_list = []
         for now in range(len(data)):
             # Now `data` contains all the JSON objects from the file
@@ -192,6 +220,6 @@ Claim: {data[now]['claim']}
             prompt = output.prompt
             generated_text = output.outputs[0].text
             match = re.findall(r'\{([^{}]*)\}', generated_text)
-            with open(results_dir / f'{file_name}-llama3-8b-wo-nei-{model_name}.txt', 'a') as file:
+            with open(output_path, 'a') as file:
                 # Append new content to the file
                 file.write(f'{match}\n')
