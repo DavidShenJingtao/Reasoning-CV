@@ -6,6 +6,7 @@ from numpy.ma.extras import average
 from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
 
 model_name = os.environ.get('REASONING_CV_MODEL_NAME', 'llama3-8b-nei-sft') # LLM_SFT
+results_dir = os.environ.get('REASONING_CV_RESULTS_DIR', 'results_llama')
 # model_name = 'llama3-8b-nei-guide-r1-final' # LLM_SI1
 # model_name = 'llama3-8b-nei-guide-r2-final' # LLM_SI2
 
@@ -34,7 +35,7 @@ def process_file(file_path, labels):
     return results
 
 
-prediction_path = f'results_llama/FEVEROUS-{model_name}.txt'
+prediction_path = f'{results_dir}/FEVEROUS-{model_name}.txt'
 
 label = []
 with open(file_path, 'r', encoding='utf-8') as file:
@@ -65,7 +66,7 @@ dataset_name.append('FEVEROUS')
 
 for hop in [2, 3, 4]:
     file_path = './testset/HOVER.json'
-    prediction_path = f'results_llama/HOVER-{model_name}.txt'
+    prediction_path = f'{results_dir}/HOVER-{model_name}.txt'
 
     label0 = []
     # Open the file and read line by line
@@ -100,7 +101,7 @@ for hop in [2, 3, 4]:
     print(f'{accuracy * 100: .2f} {macro_f1 * 100: .2f} {type1_error * 100: .2f} {type2_error * 100: .2f}')
 
 file_path = './testset/FEVEROUS.json'
-prediction_path = f'results_llama/Open_FEVEROUS-{model_name}.txt'
+prediction_path = f'{results_dir}/Open_FEVEROUS-{model_name}.txt'
 
 label = []
 with open(file_path, 'r', encoding='utf-8') as file:
@@ -130,7 +131,7 @@ dataset_name.append('Open_FEVEROUS')
 
 for hop in [2, 3, 4]:
     file_path = './testset/HOVER.json'
-    prediction_path = f'results_llama/Open_HOVER-{model_name}.txt'
+    prediction_path = f'{results_dir}/Open_HOVER-{model_name}.txt'
 
     label0 = []
     # Open the file and read line by line
@@ -165,7 +166,7 @@ for hop in [2, 3, 4]:
     print(f'{accuracy * 100: .2f} {macro_f1 * 100: .2f} {type1_error * 100: .2f} {type2_error * 100: .2f}')
 
 file_path = './testset/LLM-AggreFact_test.json'
-prediction_path = f'results_llama/LLM-AggreFact_test-{model_name}.txt'
+prediction_path = f'{results_dir}/LLM-AggreFact_test-{model_name}.txt'
 
 label = []
 with open(file_path, 'r', encoding='utf-8') as file:
@@ -219,7 +220,7 @@ for name in ['Healthver_test', 'Open_Healthver_test', 'Scifact_train', 'Scifact_
 
     file_path = f'./testset/{name}.json'
     # Example usage
-    prediction_path = f'results_llama/{name}-{model_name}.txt'
+    prediction_path = f'{results_dir}/{name}-{model_name}.txt'
 
     label = []
     # Open the file and read line by line
@@ -268,7 +269,7 @@ for name in ['Healthver_test', 'Open_Healthver_test', 'Scifact_train', 'Scifact_
 
     file_path = f'./testset/{name}.json'
     # Example usage
-    prediction_path = f'results_llama/{name}-{model_name}.txt'
+    prediction_path = f'{results_dir}/{name}-{model_name}.txt'
 
     label = []
     with open(file_path, 'r', encoding='utf-8') as file:
