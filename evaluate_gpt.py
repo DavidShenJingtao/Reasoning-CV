@@ -1,4 +1,4 @@
-"""Closed-book Reasoning-CV evaluation via the OpenAI Responses API."""
+"""Closed-book Reasoning-CV evaluation via OpenAI or NUS SoCLaaS."""
 import argparse
 import hashlib
 import json
@@ -11,7 +11,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 CORE = ("FEVEROUS", "HOVER", "Healthver_test")
 DATASETS = (*CORE, "LLM-AggreFact_test", "Scifact_train", "Scifact_dev", "VitaminC_dev", "VitaminC_test")
-MODELS = ("gpt-6.2-astra", "gpt-6.2-sol")
+SOC_MODEL = "gpt-oss-120b"
+SOC_URL = "https://soclaas-api.comp.nus.edu.sg/v1"
+MODELS = ("gpt-6.2-astra", "gpt-6.2-sol", SOC_MODEL)
 PREFIX = "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\n"
 SUFFIX = "\n<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n"
 
@@ -107,6 +109,25 @@ def judge(dataset, label, text, ternary):
     return gold, prediction, invalid
 
 
+def request_verdict(client, args, prompt):
+    if args.model == SOC_MODEL:
+        response = client.chat.completions.create(
+            model=args.model, messages=[{"role": "user", "content": prompt}],
+            max_tokens=args.max_output_tokens, temperature=0,
+        )
+        choice = response.choices[0]
+        if choice.finish_reason not in ("stop", "length", "content_filter"):
+            raise RuntimeError(f"Unexpected chat finish reason: {choice.finish_reason}")
+        status = "completed" if choice.finish_reason == "stop" else "incomplete"
+        return response, status, choice.message.content or ""
+    response = client.responses.create(model=args.model, input=prompt,
+        reasoning={"effort": args.effort}, max_output_tokens=args.max_output_tokens,
+        store=False)
+    if response.status not in ("completed", "incomplete"):
+        raise RuntimeError(f"Unexpected response status: {response.status}")
+    return response, response.status, response.output_text or ""
+
+
 def evaluate(args, client, tokenizer, db):
     from sklearn.metrics import accuracy_score, f1_score
 
@@ -127,13 +148,7 @@ def evaluate(args, client, tokenizer, db):
                     if old_digest != digest:
                         raise ValueError(f"Prompt changed at {key}. Use a fresh output directory.")
                 else:
-                    response = client.responses.create(model=args.model, input=prompt,
-                        reasoning={"effort": args.effort}, max_output_tokens=args.max_output_tokens,
-                        store=False)
-                    status = response.status
-                    if status not in ("completed", "incomplete"):
-                        raise RuntimeError(f"{key}: response status {status}; rerun to retry")
-                    text = response.output_text or ""
+                    response, status, text = request_verdict(client, args, prompt)
                     with db:
                         db.execute("INSERT INTO predictions VALUES (?,?,?,?,?,?,?,?)",
                                    (key, digest, text, status, response.model, response.id,
@@ -161,7 +176,7 @@ def main():
     parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=CORE)
     parser.add_argument("--limit", type=int, help="Use the first N rows per file, for pipeline checks")
     parser.add_argument("--output", type=Path, default=ROOT / "results_gpt")
-    parser.add_argument("--effort", choices=("low", "medium", "high"), default="medium")
+    parser.add_argument("--effort", choices=("low", "medium", "high"), help="Astra/Sol only, default medium")
     parser.add_argument("--max-output-tokens", type=int, default=4000)
     args = parser.parse_args()
     if (args.limit is not None and args.limit < 1) or args.max_output_tokens < 1:
@@ -170,7 +185,16 @@ def main():
     from openai import OpenAI
     from transformers import AutoTokenizer
 
-    client = OpenAI(timeout=180, max_retries=4)
+    if args.model == SOC_MODEL:
+        if args.effort:
+            parser.error("--effort is only supported for Astra and Sol")
+        key = os.environ.get("SOCLAAS_API_KEY")
+        if not key:
+            parser.error("Export SOCLAAS_API_KEY for gpt-oss-120b")
+        client = OpenAI(api_key=key, base_url=SOC_URL, timeout=180, max_retries=4)
+    else:
+        args.effort = args.effort or "medium"
+        client = OpenAI(timeout=180, max_retries=4)
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True)
     folder = args.output / args.model
     folder.mkdir(parents=True, exist_ok=True)
