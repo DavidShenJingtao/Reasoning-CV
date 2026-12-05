@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 from pathlib import Path
 
@@ -128,6 +129,41 @@ def request_verdict(client, args, prompt):
     return response, response.status, response.output_text or ""
 
 
+def iter_predictions(args, client, tokenizer, db, dataset, mode, rows):
+    # Only HTTP requests run on workers. The main thread owns the SQLite connection.
+    pending = {}
+
+    def collect_ready():
+        ready, _ = wait(pending, return_when=FIRST_COMPLETED)
+        for future in ready:
+            key, digest, row, truncated = pending.pop(future)
+            response, status, text = future.result()
+            with db:
+                db.execute("INSERT INTO predictions VALUES (?,?,?,?,?,?,?,?)",
+                           (key, digest, text, status, response.model, response.id,
+                            response.usage.model_dump_json() if response.usage else None, truncated))
+            yield row, text, status
+
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        for i, row in enumerate(rows):
+            prompt, truncated = make_prompt(row, mode == "ternary", tokenizer)
+            key = f"{dataset}/{mode}/{i}"
+            digest = hashlib.sha256(prompt.encode()).hexdigest()
+            saved = db.execute("SELECT digest, text, status FROM predictions WHERE id=?", (key,)).fetchone()
+            if saved:
+                old_digest, text, status = saved
+                if old_digest != digest:
+                    raise ValueError(f"Prompt changed at {key}. Use a fresh output directory.")
+                yield row, text, status
+                continue
+            future = pool.submit(request_verdict, client, args, prompt)
+            pending[future] = (key, digest, row, truncated)
+            if len(pending) == args.workers:
+                yield from collect_ready()
+        while pending:
+            yield from collect_ready()
+
+
 def evaluate(args, client, tokenizer, db):
     from sklearn.metrics import accuracy_score, f1_score
 
@@ -138,26 +174,14 @@ def evaluate(args, client, tokenizer, db):
         for ternary in modes:
             groups = {}
             mode = "ternary" if ternary else "binary"
-            for i, row in enumerate(rows[:args.limit]):
-                prompt, truncated = make_prompt(row, ternary, tokenizer)
-                key = f"{dataset}/{mode}/{i}"
-                digest = hashlib.sha256(prompt.encode()).hexdigest()
-                saved = db.execute("SELECT digest, text, status FROM predictions WHERE id=?", (key,)).fetchone()
-                if saved:
-                    old_digest, text, status = saved
-                    if old_digest != digest:
-                        raise ValueError(f"Prompt changed at {key}. Use a fresh output directory.")
-                else:
-                    response, status, text = request_verdict(client, args, prompt)
-                    with db:
-                        db.execute("INSERT INTO predictions VALUES (?,?,?,?,?,?,?,?)",
-                                   (key, digest, text, status, response.model, response.id,
-                                    response.usage.model_dump_json() if response.usage else None, truncated))
+            selected = rows[:args.limit]
+            predictions = iter_predictions(args, client, tokenizer, db, dataset, mode, selected)
+            for count, (row, text, status) in enumerate(predictions, 1):
                 gold, pred, invalid = judge(dataset, row["label"], text, ternary)
                 group = f"HOVER-{row['num_hops']}hop" if dataset == "HOVER" else dataset
                 groups.setdefault(group, []).append((gold, pred, invalid, status == "incomplete"))
-                if (i + 1) % 100 == 0:
-                    print(f"{dataset} {mode}: {i + 1}/{min(len(rows), args.limit or len(rows))}", flush=True)
+                if count % 25 == 0:
+                    print(f"{dataset} {mode}: {count}/{len(selected)}", flush=True)
             for group, records in sorted(groups.items()):
                 gold, pred, invalid, incomplete = zip(*records)
                 result = dict(dataset=group, mode=mode, n=len(records),
@@ -172,13 +196,21 @@ def evaluate(args, client, tokenizer, db):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, choices=MODELS)
-    parser.add_argument("--tokenizer", required=True, type=Path, help="Local Llama tokenizer used in the checkpoint evaluation")
+    parser.add_argument("--tokenizer", required=True, help="Local Llama tokenizer used in the checkpoint evaluation")
     parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=CORE)
     parser.add_argument("--limit", type=int, help="Use the first N rows per file, for pipeline checks")
     parser.add_argument("--output", type=Path, default=ROOT / "results_gpt")
     parser.add_argument("--effort", choices=("low", "medium", "high"), help="Astra/Sol only, default medium")
     parser.add_argument("--max-output-tokens", type=int, default=4000)
+    parser.add_argument("--workers", type=int, default=1, help="Maximum simultaneous API requests (default 1)")
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be positive")
+    if not args.tokenizer.strip():
+        parser.error("--tokenizer is empty. Set TOKENIZER in this shell or pass the Llama SFT directory directly.")
+    args.tokenizer = Path(args.tokenizer).expanduser()
+    if not args.tokenizer.is_dir():
+        parser.error(f"Local tokenizer directory does not exist: {args.tokenizer}")
     if (args.limit is not None and args.limit < 1) or args.max_output_tokens < 1:
         parser.error("limits must be positive")
 
@@ -195,7 +227,11 @@ def main():
     else:
         args.effort = args.effort or "medium"
         client = OpenAI(timeout=180, max_retries=4)
-    tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True)
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True)
+    except (OSError, ValueError) as exc:
+        parser.error(f"Cannot load the local tokenizer from {args.tokenizer.resolve()}. "
+                     f"Use the tokenizer directory from the Llama SFT evaluation. ({type(exc).__name__})")
     folder = args.output / args.model
     folder.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(folder / "predictions.sqlite")) as db:
