@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 from pathlib import Path
@@ -110,12 +111,27 @@ def judge(dataset, label, text, ternary):
     return gold, prediction, invalid
 
 
-def request_verdict(client, args, prompt):
+def request_verdict(client, args, prompt, key):
     if args.model == SOC_MODEL:
-        response = client.chat.completions.create(
-            model=args.model, messages=[{"role": "user", "content": prompt}],
-            max_tokens=args.max_output_tokens, temperature=0,
-        )
+        from openai import APIStatusError
+
+        # Allow the shared gateway to recover after the SDK's short retries.
+        delays = iter((60, 120, 240, 480, 900))
+        while True:
+            try:
+                response = client.chat.completions.create(
+                    model=args.model, messages=[{"role": "user", "content": prompt}],
+                    max_tokens=args.max_output_tokens, temperature=0,
+                )
+                break
+            except APIStatusError as exc:
+                if exc.status_code != 503:
+                    raise
+                delay = next(delays, None)
+                if delay is None:
+                    raise RuntimeError(f"{key}: SoCLaaS still returns 503. Rerun with the same output directory to resume.") from exc
+                print(f"{key}: SoCLaaS returned 503; retrying in {delay}s", flush=True)
+                time.sleep(delay)
         choice = response.choices[0]
         if choice.finish_reason not in ("stop", "length", "content_filter"):
             raise RuntimeError(f"Unexpected chat finish reason: {choice.finish_reason}")
@@ -156,7 +172,7 @@ def iter_predictions(args, client, tokenizer, db, dataset, mode, rows):
                     raise ValueError(f"Prompt changed at {key}. Use a fresh output directory.")
                 yield row, text, status
                 continue
-            future = pool.submit(request_verdict, client, args, prompt)
+            future = pool.submit(request_verdict, client, args, prompt, key)
             pending[future] = (key, digest, row, truncated)
             if len(pending) == args.workers:
                 yield from collect_ready()
