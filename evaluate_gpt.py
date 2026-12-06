@@ -1,4 +1,4 @@
-"""Closed-book Reasoning-CV evaluation via OpenAI or NUS SoCLaaS."""
+"""Reasoning-CV evaluation via OpenAI or NUS SoCLaaS."""
 import argparse
 import hashlib
 import json
@@ -12,7 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CORE = ("FEVEROUS", "HOVER", "Healthver_test")
-DATASETS = (*CORE, "LLM-AggreFact_test", "Scifact_train", "Scifact_dev", "VitaminC_dev", "VitaminC_test")
+DATASETS = (*CORE, "LLM-AggreFact_test", "Scifact_train", "Scifact_dev", "VitaminC_dev", "VitaminC_test",
+            "Open_FEVEROUS", "Open_HOVER", "Open_Healthver_test")
 SOC_MODEL = "gpt-oss-120b"
 SOC_URL = "https://soclaas-api.comp.nus.edu.sg/v1"
 MODELS = ("gpt-6.2-astra", "gpt-6.2-sol", SOC_MODEL)
@@ -186,15 +187,23 @@ def evaluate(args, client, tokenizer, db):
     summaries = []
     for dataset in args.datasets:
         rows = json.loads((ROOT / "testset" / (dataset + ".json")).read_text(encoding="utf-8"))
-        modes = [False] if dataset in ("FEVEROUS", "HOVER", "LLM-AggreFact_test") else [False, True]
+        base_dataset = dataset.removeprefix("Open_")
+        if dataset == "Open_HOVER":
+            # Open_HOVER stores retrieved evidence but omits the hop metadata.
+            original = json.loads((ROOT / "testset" / "HOVER.json").read_text(encoding="utf-8"))
+            for row, reference in zip(rows, original, strict=True):
+                if (row["claim"], row["label"]) != (reference["claim"], reference["label"]):
+                    raise ValueError("Open_HOVER rows do not align with HOVER for hop scoring")
+                row["num_hops"] = reference["num_hops"]
+        modes = [False] if base_dataset in ("FEVEROUS", "HOVER", "LLM-AggreFact_test") else [False, True]
         for ternary in modes:
             groups = {}
             mode = "ternary" if ternary else "binary"
             selected = rows[:args.limit]
             predictions = iter_predictions(args, client, tokenizer, db, dataset, mode, selected)
             for count, (row, text, status) in enumerate(predictions, 1):
-                gold, pred, invalid = judge(dataset, row["label"], text, ternary)
-                group = f"HOVER-{row['num_hops']}hop" if dataset == "HOVER" else dataset
+                gold, pred, invalid = judge(base_dataset, row["label"], text, ternary)
+                group = f"{dataset}-{row['num_hops']}hop" if base_dataset == "HOVER" else dataset
                 groups.setdefault(group, []).append((gold, pred, invalid, status == "incomplete"))
                 if count % 25 == 0:
                     print(f"{dataset} {mode}: {count}/{len(selected)}", flush=True)
